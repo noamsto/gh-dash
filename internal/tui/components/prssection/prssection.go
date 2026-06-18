@@ -454,7 +454,11 @@ func (m *Model) cacheKey() string {
 	if limit == nil {
 		limit = &m.Ctx.Config.Defaults.PrsLimit
 	}
-	return fmt.Sprintf("pr:%s\x00%d", m.GetFilters(), *limit)
+	// Use the raw SearchValue, NOT GetFilters(): GetFilters() runs template
+	// expansion (enrichSearchWithTemplateVars injects time.Now()), so a
+	// date-relative filter would render a different string every launch and the
+	// key would never hit. SearchValue is the stable per-section identity.
+	return fmt.Sprintf("pr:%s\x00%d", m.SearchValue, *limit)
 }
 
 // hydrateFromCache paints the table immediately from the last persisted results,
