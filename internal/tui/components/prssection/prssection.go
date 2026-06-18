@@ -1,6 +1,7 @@
 package prssection
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"time"
@@ -445,6 +446,47 @@ func (m *Model) GetCurrRow() data.RowData {
 	return &pr
 }
 
+// cacheKey identifies this section's results in the on-disk cache: its effective
+// search query plus its row limit. A changed filter, limit, or cwd scope yields a
+// new key and therefore a cold fetch.
+func (m *Model) cacheKey() string {
+	limit := m.Config.Limit
+	if limit == nil {
+		limit = &m.Ctx.Config.Defaults.PrsLimit
+	}
+	return fmt.Sprintf("pr:%s\x00%d", m.GetFilters(), *limit)
+}
+
+// hydrateFromCache paints the table immediately from the last persisted results,
+// if any, so launch isn't blocked on the network. The normal fetch still runs and
+// replaces these rows. No-op if the section already has rows (e.g. interval refresh
+// carried them over). Any failure degrades to a cold fetch.
+func (m *Model) hydrateFromCache() {
+	if len(m.Prs) > 0 {
+		return
+	}
+	entry, ok := data.GetResultsCache().Get(m.cacheKey())
+	if !ok {
+		return
+	}
+	var prs []data.PullRequestData
+	if err := json.Unmarshal(entry.Rows, &prs); err != nil {
+		log.Debug("results cache: failed to unmarshal PRs", "err", err)
+		return
+	}
+	rows := make([]prrow.Data, 0, len(prs))
+	for i := range prs {
+		rows = append(rows, prrow.Data{Primary: &prs[i]})
+	}
+	m.Prs = rows
+	m.TotalCount = entry.TotalCount
+	m.UpdateTotalItemsCount(entry.TotalCount)
+	// Sentinel: marks the section as already having data so FetchNextPageSectionRows
+	// treats the imminent fetch as a refresh (no blocking spinner over cached rows).
+	m.LastFetchTaskId = "hydrated"
+	m.Table.SetRows(m.BuildRows())
+}
+
 func (m *Model) FetchNextPageSectionRows() []tea.Cmd {
 	if m == nil {
 		return nil
@@ -462,6 +504,8 @@ func (m *Model) FetchNextPageSectionRows() []tea.Cmd {
 	}
 	taskId := fmt.Sprintf("fetching_prs_%d_%s", m.Id, startCursor)
 	isFirstFetch := m.LastFetchTaskId == ""
+	isFirstPage := m.PageInfo == nil
+	cacheKey := m.cacheKey()
 	m.LastFetchTaskId = taskId
 	task := context.Task{
 		Id:        taskId,
@@ -489,6 +533,12 @@ func (m *Model) FetchNextPageSectionRows() []tea.Cmd {
 				SectionType: m.Type,
 				TaskId:      taskId,
 				Err:         err,
+			}
+		}
+
+		if isFirstPage {
+			if raw, mErr := json.Marshal(res.Prs); mErr == nil {
+				data.GetResultsCache().Set(cacheKey, raw, res.TotalCount)
 			}
 		}
 
@@ -546,6 +596,7 @@ func FetchAllSections(
 		if sectionConfig.Layout.AuthorIcon.Hidden != nil {
 			sectionModel.ShowAuthorIcon = !*sectionConfig.Layout.AuthorIcon.Hidden
 		}
+		sectionModel.hydrateFromCache()
 		sections = append(sections, &sectionModel)
 		fetchPRsCmds = append(
 			fetchPRsCmds,
