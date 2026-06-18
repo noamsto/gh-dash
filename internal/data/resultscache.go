@@ -71,12 +71,16 @@ func (c *ResultsCache) Set(key string, rows json.RawMessage, totalCount int) {
 	c.mu.Lock()
 	c.entries[key] = CachedSection{Rows: rows, TotalCount: totalCount, SavedAt: time.Now()}
 	c.mu.Unlock()
+	// Save synchronously on purpose: the next launch must see the just-saved
+	// data for stale-while-revalidate. Do not switch this to a goroutine.
 	if err := c.save(); err != nil {
 		log.Debug("results cache: save failed", "err", err)
 	}
 }
 
 func (c *ResultsCache) load() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.filePath == "" {
 		return nil
 	}
@@ -91,8 +95,6 @@ func (c *ResultsCache) load() error {
 	if err := json.Unmarshal(data, &entries); err != nil {
 		return err
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	c.entries = entries
 	c.prune()
 	return nil

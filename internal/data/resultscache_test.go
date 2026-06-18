@@ -45,7 +45,8 @@ func TestResultsCachePersistsAcrossLoad(t *testing.T) {
 	c := newTestCache(t)
 	c.Set("k", json.RawMessage(`[]`), 3)
 
-	reloaded := &ResultsCache{entries: make(map[string]CachedSection), filePath: c.filePath}
+	reloaded := newTestCache(t)
+	reloaded.filePath = c.filePath
 	if err := reloaded.load(); err != nil {
 		t.Fatalf("load: %v", err)
 	}
