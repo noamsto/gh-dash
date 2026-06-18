@@ -42,12 +42,14 @@ but sources the "previous results" from disk instead of the prior in-memory sect
 2. **Fetch** — the normal fetch fires in parallel, unchanged.
 3. **Replace** — `SectionPullRequestsFetchedMsg` overwrites `m.Prs` with fresh data and
    rebuilds rows (existing code, unchanged).
-4. **Persist** — in the section's `SectionPullRequestsFetchedMsg` handler, on a
-   **first-page** result (`m.PageInfo == nil` before the update), write the fresh results
-   to the cache. Persisting only the first page avoids caching a single paginated page and
-   keeps the file small. Persistence lives in the section handler, not in
-   `data.FetchPullRequests`, because that function is shared with pagination and has no
-   notion of the accumulated row set.
+4. **Persist** — inside the section's fetch command (`FetchNextPageSectionRows`'s
+   `fetchCmd` closure), on a **first-page** fetch (`isFirstPage := m.PageInfo == nil`
+   captured before the closure), write the fresh `res.Prs` / `res.Issues` to the cache.
+   This site has the raw `[]data.PullRequestData` / `[]data.IssueData` (no row-wrapper to
+   unwrap) and knows it's the first page. It lives in the section component, **not** in
+   `data.FetchPullRequests`/`FetchIssues` — those are shared with pagination and have no
+   notion of which page or section this is. Persisting only the first page avoids caching
+   a single later page and keeps the file small.
 
 ```
 launch ─► hydrate (read cache[key]) ─► SetRows ─► instant paint
@@ -95,8 +97,9 @@ because issue and PR search values differ; if desired, prefix keys with `pr:` / 
 
 ### Persistence hooks
 
-- `prssection`'s `SectionPullRequestsFetchedMsg` handler — `Set(...)` on first page.
-- `issuessection`'s equivalent handler — same.
+- `prssection.FetchNextPageSectionRows` — inside `fetchCmd`, `Set(...)` when
+  `isFirstPage`.
+- `issuessection.FetchNextPageSectionRows` — same.
 
 ## Error handling (define errors out of existence)
 
