@@ -340,7 +340,6 @@ func (m *Model) FetchNextPageSectionRows() []tea.Cmd {
 		startCursor = m.PageInfo.StartCursor
 	}
 	taskId := fmt.Sprintf("fetching_issues_%d_%s", m.Id, startCursor)
-	isFirstFetch := m.LastFetchTaskId == ""
 	isFirstPage := m.PageInfo == nil
 	cacheKey := m.cacheKey()
 	m.LastFetchTaskId = taskId
@@ -391,12 +390,6 @@ func (m *Model) FetchNextPageSectionRows() []tea.Cmd {
 		}
 	}
 	cmds = append(cmds, fetchCmd)
-
-	m.IsLoading = true
-	if isFirstFetch {
-		m.SetIsLoading(true)
-		cmds = append(cmds, m.Table.StartLoadingSpinner())
-	}
 
 	return cmds
 }
