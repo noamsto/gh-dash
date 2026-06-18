@@ -1,12 +1,14 @@
 package issuessection
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"time"
 
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
+	log "charm.land/log/v2"
 
 	"github.com/dlvhdr/gh-dash/v4/internal/config"
 	"github.com/dlvhdr/gh-dash/v4/internal/data"
@@ -288,6 +290,40 @@ func (m *Model) GetCurrRow() data.RowData {
 	return &issue
 }
 
+// cacheKey identifies this section's results in the on-disk cache. See the PR
+// section for rationale.
+func (m *Model) cacheKey() string {
+	limit := m.Config.Limit
+	if limit == nil {
+		limit = &m.Ctx.Config.Defaults.IssuesLimit
+	}
+	// Raw SearchValue, not GetFilters() — GetFilters() runs template expansion
+	// (time.Now()), which would make the key non-deterministic across launches.
+	return fmt.Sprintf("issue:%s\x00%d", m.SearchValue, *limit)
+}
+
+// hydrateFromCache paints the table immediately from the last persisted results.
+// No-op if the section already has rows. Any failure degrades to a cold fetch.
+func (m *Model) hydrateFromCache() {
+	if len(m.Issues) > 0 {
+		return
+	}
+	entry, ok := data.GetResultsCache().Get(m.cacheKey())
+	if !ok {
+		return
+	}
+	var issues []data.IssueData
+	if err := json.Unmarshal(entry.Rows, &issues); err != nil {
+		log.Debug("results cache: failed to unmarshal issues", "err", err)
+		return
+	}
+	m.Issues = issues
+	m.TotalCount = entry.TotalCount
+	m.UpdateTotalItemsCount(entry.TotalCount)
+	m.LastFetchTaskId = "hydrated"
+	m.Table.SetRows(m.BuildRows())
+}
+
 func (m *Model) FetchNextPageSectionRows() []tea.Cmd {
 	if m == nil {
 		return nil
@@ -304,6 +340,9 @@ func (m *Model) FetchNextPageSectionRows() []tea.Cmd {
 		startCursor = m.PageInfo.StartCursor
 	}
 	taskId := fmt.Sprintf("fetching_issues_%d_%s", m.Id, startCursor)
+	isFirstFetch := m.LastFetchTaskId == ""
+	isFirstPage := m.PageInfo == nil
+	cacheKey := m.cacheKey()
 	m.LastFetchTaskId = taskId
 	task := context.Task{
 		Id:        taskId,
@@ -333,6 +372,12 @@ func (m *Model) FetchNextPageSectionRows() []tea.Cmd {
 			}
 		}
 
+		if isFirstPage {
+			if raw, mErr := json.Marshal(res.Issues); mErr == nil {
+				data.GetResultsCache().Set(cacheKey, raw, res.TotalCount)
+			}
+		}
+
 		return constants.TaskFinishedMsg{
 			SectionId:   m.Id,
 			SectionType: m.Type,
@@ -346,6 +391,12 @@ func (m *Model) FetchNextPageSectionRows() []tea.Cmd {
 		}
 	}
 	cmds = append(cmds, fetchCmd)
+
+	m.IsLoading = true
+	if isFirstFetch {
+		m.SetIsLoading(true)
+		cmds = append(cmds, m.Table.StartLoadingSpinner())
+	}
 
 	return cmds
 }
@@ -376,6 +427,7 @@ func FetchAllSections(
 		if sectionConfig.Layout.CreatorIcon.Hidden != nil {
 			sectionModel.ShowAuthorIcon = !*sectionConfig.Layout.CreatorIcon.Hidden
 		}
+		sectionModel.hydrateFromCache()
 		sections = append(sections, &sectionModel)
 		fetchIssuesCmds = append(
 			fetchIssuesCmds,
