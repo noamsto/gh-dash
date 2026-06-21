@@ -81,12 +81,15 @@ A store mirroring `donestore.go` / `bookmarks.go`:
 
 ### Cache key
 
-`key = section.GetSearchValue() + "\x00" + strconv.Itoa(limit)`.
+`key = "pr:"/"issue:" + section.SearchValue + "\x00" + strconv.Itoa(limit)`.
 
-`GetSearchValue()` (the value passed to `FetchPullRequests`) already bakes in the
-configured filter and smart-filter repo scoping, so the key is correct per working
-directory and per filter. A changed filter, limit, or cwd scope produces a new key →
-natural cache miss → cold fetch. PR and issue entries share the file but cannot collide
+Use the raw `SearchValue` field, **not** `GetFilters()`/`GetSearchValue()`: the latter run
+`enrichSearchWithTemplateVars`, which injects `time.Now()` into the query template. A
+date-relative filter (e.g. `updated:>{{ ... date }}`) would therefore render a different
+string every launch, so a `GetFilters()`-based key would never hit (silent permanent miss).
+`SearchValue` is set at construction from the configured filter plus smart-filter repo
+scoping, so it is the stable per-section, per-cwd identity. A changed filter, limit, or cwd
+scope produces a new key → natural cache miss → cold fetch. PR and issue entries share the file but cannot collide
 because issue and PR search values differ; if desired, prefix keys with `pr:` / `issue:`.
 
 ### Hydration hooks

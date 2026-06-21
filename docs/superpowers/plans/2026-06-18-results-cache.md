@@ -11,7 +11,10 @@
 **Spec:** `docs/superpowers/specs/2026-06-18-results-cache-design.md`
 
 **Conventions:**
-- Run Go commands through devbox: `devbox run -- go test ./...`. If `devbox` is unavailable in the shell, use `go` directly.
+- Go is provided via nix (devbox.json is stale). Run all Go commands as:
+  `nix shell nixpkgs#go --command env CGO_ENABLED=0 go <args>` — e.g.
+  `nix shell nixpkgs#go --command env CGO_ENABLED=0 go test ./internal/data/ -v`.
+  `CGO_ENABLED=0` is required (no gcc in this environment); the project is pure-Go.
 - Cache key format: `"pr:" + GetFilters() + "\x00" + limit` for PRs, `"issue:" + GetFilters() + "\x00" + limit` for issues.
 - Sentinel `LastFetchTaskId = "hydrated"` marks a section as hydrated so `isFirstFetch` is false (no blocking spinner).
 
@@ -322,7 +325,11 @@ func (m *Model) cacheKey() string {
 	if limit == nil {
 		limit = &m.Ctx.Config.Defaults.PrsLimit
 	}
-	return fmt.Sprintf("pr:%s\x00%d", m.GetFilters(), *limit)
+	// Use the raw SearchValue, NOT GetFilters(): GetFilters() runs template
+	// expansion (enrichSearchWithTemplateVars injects time.Now()), so a
+	// date-relative filter would render a different string every launch and the
+	// key would never hit. SearchValue is the stable per-section identity.
+	return fmt.Sprintf("pr:%s\x00%d", m.SearchValue, *limit)
 }
 
 // hydrateFromCache paints the table immediately from the last persisted results,
@@ -507,7 +514,9 @@ func (m *Model) cacheKey() string {
 	if limit == nil {
 		limit = &m.Ctx.Config.Defaults.IssuesLimit
 	}
-	return fmt.Sprintf("issue:%s\x00%d", m.GetFilters(), *limit)
+	// Raw SearchValue, not GetFilters() — see the PR section's cacheKey for why
+	// (template expansion would make the key non-deterministic across launches).
+	return fmt.Sprintf("issue:%s\x00%d", m.SearchValue, *limit)
 }
 
 // hydrateFromCache paints the table immediately from the last persisted results.
